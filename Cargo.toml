@@ -1,0 +1,14 @@
+[package]
+name = "kvdb"
+version = "0.1.0"
+edition = "2021"
+description = "Fault-tolerant key-value store with LSM-tree storage, WAL and ACID transactions"
+
+[lib]
+name = "kvdb"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+debug = true
