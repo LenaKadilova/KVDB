@@ -58,7 +58,10 @@ fn concurrent_writers() {
     for t in 0..8 {
         for i in (0..1000).step_by(97) {
             let key = format!("t{t}:k{i}");
-            assert_eq!(db.get(key.as_bytes()).unwrap(), Some(i.to_string().into_bytes()));
+            assert_eq!(
+                db.get(key.as_bytes()).unwrap(),
+                Some(i.to_string().into_bytes())
+            );
         }
     }
 }
