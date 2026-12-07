@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use crate::codec::Cursor;
 use crate::crc32;
 use crate::error::{Error, Result};
 
@@ -86,6 +87,16 @@ impl Wal {
         Ok(())
     }
 
+    // Вызывается после того, как содержимое memtable надёжно лежит в SSTable.
+    pub fn reset(&mut self) -> Result<()> {
+        self.writer.flush()?;
+        let file = self.writer.get_mut();
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.sync_all()?;
+        Ok(())
+    }
+
     pub fn sync(&mut self) -> Result<()> {
         self.writer.flush()?;
         self.writer.get_ref().sync_data()?;
@@ -139,39 +150,8 @@ fn read_records(data: &[u8]) -> (Vec<Vec<Op>>, usize) {
     (batches, pos)
 }
 
-struct Cursor<'a> {
-    buf: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.buf.len() - self.pos < n {
-            return Err(Error::Corruption("unexpected end of wal record".into()));
-        }
-        let s = &self.buf[self.pos..self.pos + n];
-        self.pos += n;
-        Ok(s)
-    }
-
-    fn u8(&mut self) -> Result<u8> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<u16> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
-    }
-
-    fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-    }
-}
-
 fn decode_payload(payload: &[u8]) -> Result<Vec<Op>> {
-    let mut c = Cursor {
-        buf: payload,
-        pos: 0,
-    };
+    let mut c = Cursor::new(payload);
     let count = c.u32()? as usize;
     let mut ops = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
@@ -188,7 +168,7 @@ fn decode_payload(payload: &[u8]) -> Result<Vec<Op>> {
             other => return Err(Error::Corruption(format!("unknown op kind {other}"))),
         }
     }
-    if c.pos != payload.len() {
+    if !c.is_empty() {
         return Err(Error::Corruption("trailing bytes in wal record".into()));
     }
     Ok(ops)
@@ -279,6 +259,18 @@ mod tests {
 
         let (_, rec) = Wal::open(&path, true).unwrap();
         assert_eq!(rec.batches, vec![vec![put("a", "1")]]);
+    }
+
+    #[test]
+    fn reset_clears_log() {
+        let path = temp_file("reset");
+        let (mut wal, _) = Wal::open(&path, true).unwrap();
+        wal.append(&[put("a", "1")]).unwrap();
+        wal.reset().unwrap();
+        wal.append(&[put("b", "2")]).unwrap();
+        drop(wal);
+        let (_, rec) = Wal::open(&path, true).unwrap();
+        assert_eq!(rec.batches, vec![vec![put("b", "2")]]);
     }
 
     #[test]
