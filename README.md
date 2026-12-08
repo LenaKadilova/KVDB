@@ -7,7 +7,7 @@
 - [x] Хранилище в памяти (memtable) с надгробиями для удалений
 - [x] Журнал упреждающей записи (WAL) и восстановление после сбоя
 - [x] LSM-дерево: SSTable на диске, сброс memtable
-- [ ] Компакция SSTable
+- [x] Компакция SSTable и MANIFEST
 - [ ] Собственный бинарный протокол
 - [ ] TCP-сервер с параллельными подключениями
 - [ ] Транзакции: `BEGIN` / `COMMIT` / `ROLLBACK`
@@ -31,11 +31,14 @@ src/
   codec.rs      — чтение чисел и байтов из буфера
   crc32.rs      — контрольные суммы
   wal.rs        — журнал упреждающей записи
+  manifest.rs   — список живых SSTable
   memtable.rs   — упорядоченный буфер записей в памяти
+  merge.rs      — k-путевое слияние для компакции
   sstable.rs    — неизменяемые отсортированные таблицы на диске
   engine.rs     — публичный API Db: get / set / delete / write_batch
 tests/
   engine_basic.rs — интеграционные тесты API
   recovery.rs     — восстановление после сбоя
   flush.rs        — сброс memtable в SSTable
+  compaction.rs   — компакция и MANIFEST
 ```
