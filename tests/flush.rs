@@ -15,6 +15,7 @@ fn small() -> Options {
         memtable_limit: 4 * 1024,
         sync_writes: false,
         block_size: 512,
+        compaction_trigger: usize::MAX,
     }
 }
 

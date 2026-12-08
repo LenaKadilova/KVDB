@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::error::{Error, Result};
-use crate::memtable::{Lookup, MemTable};
+use crate::manifest;
+use crate::memtable::{Entry, Lookup, MemTable};
+use crate::merge;
 use crate::sstable::{self, Get, SsTable, SsTableWriter};
 use crate::wal::{Op, Wal};
 
@@ -22,6 +24,8 @@ pub struct Options {
     // fsync после каждой записи
     pub sync_writes: bool,
     pub block_size: usize,
+    // сколько SSTable накапливается до компакции
+    pub compaction_trigger: usize,
 }
 
 impl Default for Options {
@@ -30,8 +34,15 @@ impl Default for Options {
             memtable_limit: 4 * 1024 * 1024,
             sync_writes: true,
             block_size: sstable::DEFAULT_BLOCK_SIZE,
+            compaction_trigger: 4,
         }
     }
+}
+
+#[derive(Clone)]
+struct Table {
+    id: u64,
+    sst: Arc<SsTable>,
 }
 
 pub struct Db {
@@ -40,7 +51,7 @@ pub struct Db {
     memtable: RwLock<MemTable>,
     wal: Mutex<Wal>,
     // от старых к новым
-    sstables: RwLock<Vec<Arc<SsTable>>>,
+    sstables: RwLock<Vec<Table>>,
     next_file: AtomicU64,
 }
 
@@ -91,7 +102,7 @@ impl Db {
             .expect("sstables lock poisoned")
             .clone();
         for table in tables.iter().rev() {
-            match table.get(key)? {
+            match table.sst.get(key)? {
                 Get::Found(v) => return Ok(Some(v)),
                 Get::Deleted => return Ok(None),
                 Get::NotFound => {}
@@ -109,33 +120,99 @@ impl Db {
         self.flush_locked(&mut wal)
     }
 
-    // Порядок важен: SSTable на диске и в списке -> очистка memtable -> очистка WAL.
+    pub fn compact(&self) -> Result<()> {
+        let _wal = self.wal.lock().expect("wal lock poisoned");
+        self.compact_locked()
+    }
+
+    // Порядок: SSTable на диске -> MANIFEST -> список в памяти -> очистка memtable -> очистка WAL.
     // Сбой на любом шаге не теряет данных: в худшем случае WAL проиграется повторно.
     fn flush_locked(&self, wal: &mut Wal) -> Result<()> {
-        let id = self.next_file.fetch_add(1, Ordering::SeqCst);
-        let final_path = self.dir.join(format!("{id:06}.{SST_EXT}"));
-        let tmp_path = final_path.with_extension(format!("{SST_EXT}.{TMP_EXT}"));
-        {
+        let table = {
             let mem = self.memtable.read().expect("memtable lock poisoned");
             if mem.is_empty() {
                 return Ok(());
             }
-            let mut writer = SsTableWriter::create(&tmp_path, self.options.block_size)?;
-            for (key, entry) in mem.iter() {
-                writer.add(key, entry)?;
-            }
-            writer.finish()?;
-        }
-        std::fs::rename(&tmp_path, &final_path)?;
-        sync_dir(&self.dir)?;
+            self.write_table(mem.iter().map(|(k, e)| (k.as_slice(), e)))?
+        };
 
-        let table = Arc::new(SsTable::open(&final_path)?);
+        let mut ids = self.table_ids();
+        ids.push(table.id);
+        manifest::store(&self.dir, &ids)?;
+
         self.sstables
             .write()
             .expect("sstables lock poisoned")
             .push(table);
         *self.memtable.write().expect("memtable lock poisoned") = MemTable::new();
-        wal.reset()
+        wal.reset()?;
+
+        if self.sstable_count() >= self.options.compaction_trigger {
+            self.compact_locked()?;
+        }
+        Ok(())
+    }
+
+    // Сливает все SSTable в одну. Т.к. сливаются все уровни, надгробия больше
+    // ничего не перекрывают и их можно выбросить.
+    fn compact_locked(&self) -> Result<()> {
+        let old = self
+            .sstables
+            .read()
+            .expect("sstables lock poisoned")
+            .clone();
+        if old.len() < 2 {
+            return Ok(());
+        }
+        let sources = old
+            .iter()
+            .map(|t| t.sst.scan())
+            .collect::<Result<Vec<_>>>()?;
+        let merged = merge::merge(sources, true);
+
+        let new_tables = if merged.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.write_table(merged.iter().map(|(k, e)| (k.as_slice(), e)))?]
+        };
+        let ids: Vec<u64> = new_tables.iter().map(|t| t.id).collect();
+        manifest::store(&self.dir, &ids)?;
+
+        *self.sstables.write().expect("sstables lock poisoned") = new_tables;
+        // читатели, успевшие взять старые таблицы, дочитают их: файл живёт, пока открыт
+        for t in &old {
+            std::fs::remove_file(t.sst.path())?;
+        }
+        sync_dir(&self.dir)
+    }
+
+    fn write_table<'a>(
+        &self,
+        entries: impl Iterator<Item = (&'a [u8], &'a Entry)>,
+    ) -> Result<Table> {
+        let id = self.next_file.fetch_add(1, Ordering::SeqCst);
+        let final_path = sst_path(&self.dir, id);
+        let tmp_path = final_path.with_extension(format!("{SST_EXT}.{TMP_EXT}"));
+        let mut writer = SsTableWriter::create(&tmp_path, self.options.block_size)?;
+        for (key, entry) in entries {
+            writer.add(key, entry)?;
+        }
+        writer.finish()?;
+        std::fs::rename(&tmp_path, &final_path)?;
+        sync_dir(&self.dir)?;
+        Ok(Table {
+            id,
+            sst: Arc::new(SsTable::open(&final_path)?),
+        })
+    }
+
+    fn table_ids(&self) -> Vec<u64> {
+        self.sstables
+            .read()
+            .expect("sstables lock poisoned")
+            .iter()
+            .map(|t| t.id)
+            .collect()
     }
 
     pub fn set(&self, key: &[u8], value: &[u8]) -> Result<()> {
@@ -178,13 +255,16 @@ impl Db {
     }
 }
 
-fn load_sstables(dir: &Path) -> Result<(Vec<Arc<SsTable>>, u64)> {
-    let mut found = Vec::new();
+// Открывает таблицы из MANIFEST и удаляет файлы, которых в нём нет
+// (недописанные или оставшиеся после прерванной компакции).
+fn load_sstables(dir: &Path) -> Result<(Vec<Table>, u64)> {
+    let live = manifest::load(dir)?;
+    let mut max_id = live.iter().copied().max().unwrap_or(0);
+
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name.ends_with(&format!(".{SST_EXT}.{TMP_EXT}")) {
-            // недописанный при сбое файл
             std::fs::remove_file(&path)?;
             continue;
         }
@@ -196,15 +276,26 @@ fn load_sstables(dir: &Path) -> Result<(Vec<Arc<SsTable>>, u64)> {
             .and_then(|s| s.to_str())
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| Error::Corruption(format!("bad sstable name {}", path.display())))?;
-        found.push((id, path));
+        max_id = max_id.max(id);
+        if !live.contains(&id) {
+            std::fs::remove_file(&path)?;
+        }
     }
-    found.sort();
-    let max_id = found.last().map_or(0, |(id, _)| *id);
-    let tables = found
+
+    let tables = live
         .into_iter()
-        .map(|(_, p)| SsTable::open(p).map(Arc::new))
+        .map(|id| {
+            Ok(Table {
+                id,
+                sst: Arc::new(SsTable::open(sst_path(dir, id))?),
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok((tables, max_id))
+}
+
+fn sst_path(dir: &Path, id: u64) -> PathBuf {
+    dir.join(format!("{id:06}.{SST_EXT}"))
 }
 
 fn sync_dir(dir: &Path) -> Result<()> {
