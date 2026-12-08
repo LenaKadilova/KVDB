@@ -2,7 +2,9 @@ mod codec;
 pub mod crc32;
 pub mod engine;
 pub mod error;
+mod manifest;
 pub mod memtable;
+mod merge;
 pub mod sstable;
 pub mod wal;
 
