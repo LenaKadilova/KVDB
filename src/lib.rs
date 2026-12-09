@@ -5,6 +5,7 @@ pub mod error;
 mod manifest;
 pub mod memtable;
 mod merge;
+pub mod protocol;
 pub mod sstable;
 pub mod wal;
 

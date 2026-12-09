@@ -6,6 +6,7 @@ pub enum Error {
     Io(io::Error),
     Corruption(String),
     InvalidArgument(String),
+    Protocol(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -16,6 +17,7 @@ impl fmt::Display for Error {
             Error::Io(e) => write!(f, "io error: {e}"),
             Error::Corruption(msg) => write!(f, "data corruption: {msg}"),
             Error::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
+            Error::Protocol(msg) => write!(f, "protocol error: {msg}"),
         }
     }
 }
