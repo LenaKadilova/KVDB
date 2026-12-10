@@ -9,9 +9,9 @@
 - [x] LSM-дерево: SSTable на диске, сброс memtable
 - [x] Компакция SSTable и MANIFEST
 - [x] Собственный бинарный протокол ([описание](docs/PROTOCOL.md))
-- [ ] TCP-сервер с параллельными подключениями
+- [x] TCP-сервер с параллельными подключениями
 - [ ] Транзакции: `BEGIN` / `COMMIT` / `ROLLBACK`
-- [ ] Консольный клиент (CLI)
+- [x] Консольный клиент (CLI)
 
 ## Сборка и тесты
 
@@ -22,11 +22,38 @@ cargo test
 
 Без внешних зависимостей.
 
+## Запуск
+
+```sh
+cargo run --release --bin kvdb-server -- --addr 127.0.0.1:7878 --data ./data
+```
+
+В другом терминале:
+
+```sh
+cargo run --release --bin kvdb-cli -- --addr 127.0.0.1:7878
+kvdb> SET user:1 Lena
+OK
+kvdb> GET user:1
+"Lena"
+kvdb> DEL user:1
+OK
+kvdb> GET user:1
+(nil)
+```
+
+Команду можно передать и аргументами: `kvdb-cli GET user:1`.
+
 ## Структура
 
 ```
 src/
   lib.rs        — корень библиотеки
+  bin/kvdb-server.rs — сервер
+  bin/kvdb-cli.rs    — консольный клиент
+  server.rs     — приём соединений, обработка запросов
+  client.rs     — клиентская библиотека
+  cli.rs        — разбор команд клиента
   error.rs      — тип ошибок
   codec.rs      — чтение чисел и байтов из буфера
   crc32.rs      — контрольные суммы
@@ -42,4 +69,5 @@ tests/
   recovery.rs     — восстановление после сбоя
   flush.rs        — сброс memtable в SSTable
   compaction.rs   — компакция и MANIFEST
+  server.rs       — сервер и клиент по сети
 ```
