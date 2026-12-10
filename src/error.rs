@@ -1,12 +1,16 @@
 use std::fmt;
 use std::io;
 
+use crate::protocol::ErrorCode;
+
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
     Corruption(String),
     InvalidArgument(String),
     Protocol(String),
+    // ошибка, которую вернул сервер
+    Server { code: ErrorCode, message: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -18,6 +22,7 @@ impl fmt::Display for Error {
             Error::Corruption(msg) => write!(f, "data corruption: {msg}"),
             Error::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
             Error::Protocol(msg) => write!(f, "protocol error: {msg}"),
+            Error::Server { code, message } => write!(f, "{code}: {message}"),
         }
     }
 }

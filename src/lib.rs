@@ -1,3 +1,5 @@
+pub mod cli;
+pub mod client;
 mod codec;
 pub mod crc32;
 pub mod engine;
@@ -6,6 +8,7 @@ mod manifest;
 pub mod memtable;
 mod merge;
 pub mod protocol;
+pub mod server;
 pub mod sstable;
 pub mod wal;
 

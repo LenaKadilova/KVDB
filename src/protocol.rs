@@ -146,6 +146,20 @@ impl Response {
     }
 }
 
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            ErrorCode::BadRequest => "BAD_REQUEST",
+            ErrorCode::InvalidArgument => "INVALID_ARGUMENT",
+            ErrorCode::Conflict => "CONFLICT",
+            ErrorCode::NoTransaction => "NO_TRANSACTION",
+            ErrorCode::AlreadyInTransaction => "ALREADY_IN_TRANSACTION",
+            ErrorCode::Internal => "INTERNAL",
+        };
+        f.write_str(name)
+    }
+}
+
 impl ErrorCode {
     fn from_u8(v: u8) -> Result<Self> {
         Ok(match v {
