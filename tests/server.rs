@@ -117,3 +117,58 @@ fn many_parallel_clients() {
         );
     }
 }
+
+#[test]
+fn transactions_over_network() {
+    let addr = start("txn");
+    let mut a = Client::connect(addr).unwrap();
+    let mut b = Client::connect(addr).unwrap();
+
+    a.begin().unwrap();
+    a.set(b"acc:1", b"50").unwrap();
+    a.set(b"acc:2", b"150").unwrap();
+    assert_eq!(a.get(b"acc:1").unwrap(), Some(b"50".to_vec()));
+    assert_eq!(b.get(b"acc:1").unwrap(), None);
+    a.commit().unwrap();
+    assert_eq!(b.get(b"acc:2").unwrap(), Some(b"150".to_vec()));
+
+    a.begin().unwrap();
+    a.set(b"tmp", b"x").unwrap();
+    a.rollback().unwrap();
+    assert_eq!(b.get(b"tmp").unwrap(), None);
+}
+
+#[test]
+fn transaction_errors_over_network() {
+    let addr = start("txnerr");
+    let mut a = Client::connect(addr).unwrap();
+    let mut b = Client::connect(addr).unwrap();
+
+    let code = |r: kvdb::Result<()>| match r {
+        Err(Error::Server { code, .. }) => code,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(code(a.commit()), ErrorCode::NoTransaction);
+    assert_eq!(code(a.rollback()), ErrorCode::NoTransaction);
+    a.begin().unwrap();
+    assert_eq!(code(a.begin()), ErrorCode::AlreadyInTransaction);
+
+    a.get(b"x").unwrap();
+    a.set(b"x", b"from a").unwrap();
+    b.set(b"x", b"from b").unwrap();
+    assert_eq!(code(a.commit()), ErrorCode::Conflict);
+    assert_eq!(a.get(b"x").unwrap(), Some(b"from b".to_vec()));
+    assert_eq!(code(a.commit()), ErrorCode::NoTransaction);
+}
+
+#[test]
+fn disconnect_rolls_back() {
+    let addr = start("disconnect");
+    {
+        let mut a = Client::connect(addr).unwrap();
+        a.begin().unwrap();
+        a.set(b"k", b"uncommitted").unwrap();
+    }
+    let mut b = Client::connect(addr).unwrap();
+    assert_eq!(b.get(b"k").unwrap(), None);
+}
