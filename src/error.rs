@@ -9,6 +9,7 @@ pub enum Error {
     Corruption(String),
     InvalidArgument(String),
     Protocol(String),
+    Conflict(String),
     // ошибка, которую вернул сервер
     Server { code: ErrorCode, message: String },
 }
@@ -22,6 +23,7 @@ impl fmt::Display for Error {
             Error::Corruption(msg) => write!(f, "data corruption: {msg}"),
             Error::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
             Error::Protocol(msg) => write!(f, "protocol error: {msg}"),
+            Error::Conflict(msg) => write!(f, "transaction conflict: {msg}"),
             Error::Server { code, message } => write!(f, "{code}: {message}"),
         }
     }

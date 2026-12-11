@@ -8,6 +8,7 @@ use crate::manifest;
 use crate::memtable::{Entry, Lookup, MemTable};
 use crate::merge;
 use crate::sstable::{self, Get, SsTable, SsTableWriter};
+use crate::txn::{Transaction, TxnManager};
 use crate::wal::{Op, Wal};
 
 const WAL_FILE: &str = "wal.log";
@@ -53,6 +54,7 @@ pub struct Db {
     // от старых к новым
     sstables: RwLock<Vec<Table>>,
     next_file: AtomicU64,
+    txns: Arc<Mutex<TxnManager>>,
 }
 
 impl Db {
@@ -75,6 +77,7 @@ impl Db {
             wal: Mutex::new(wal),
             sstables: RwLock::new(sstables),
             next_file: AtomicU64::new(max_id + 1),
+            txns: Arc::new(Mutex::new(TxnManager::default())),
         })
     }
 
@@ -228,6 +231,25 @@ impl Db {
 
     // Атомарно применяет пакет: либо весь пакет попадает в журнал, либо ничего.
     pub fn write_batch(&self, ops: Vec<Op>) -> Result<()> {
+        self.commit_batch(ops, |_| Ok(()))
+    }
+
+    pub fn begin(&self) -> Transaction {
+        Transaction::begin(Arc::clone(&self.txns))
+    }
+
+    pub fn active_transactions(&self) -> usize {
+        self.txns.lock().expect("txn lock poisoned").active_count()
+    }
+
+    // Атомарно применяет пакет: либо весь пакет попадает в журнал, либо ничего.
+    // validate вызывается под теми же блокировками, что и запись, поэтому
+    // между проверкой и записью никто не успеет ничего изменить.
+    pub(crate) fn commit_batch(
+        &self,
+        ops: Vec<Op>,
+        validate: impl FnOnce(&TxnManager) -> Result<()>,
+    ) -> Result<()> {
         for op in &ops {
             match op {
                 Op::Put { key, value } => {
@@ -237,17 +259,27 @@ impl Db {
                 Op::Delete { key } => validate_key(key)?,
             }
         }
+        // wal держим до вставки в memtable, чтобы порядок в журнале и в памяти совпадал
+        let mut wal = self.wal.lock().expect("wal lock poisoned");
+        validate(&self.txns.lock().expect("txn lock poisoned"))?;
         if ops.is_empty() {
             return Ok(());
         }
-        // wal держим до вставки в memtable, чтобы порядок в журнале и в памяти совпадал
-        let mut wal = self.wal.lock().expect("wal lock poisoned");
         wal.append(&ops)?;
+        let keys: Vec<Vec<u8>> = ops
+            .iter()
+            .map(|op| match op {
+                Op::Put { key, .. } | Op::Delete { key } => key.clone(),
+            })
+            .collect();
         let need_flush = {
             let mut mem = self.memtable.write().expect("memtable lock poisoned");
             apply(&mut mem, ops);
             mem.approx_size() >= self.options.memtable_limit
         };
+        // строго после записи в memtable, иначе новая транзакция могла бы
+        // получить новый seq, но прочитать старое значение
+        self.txns.lock().expect("txn lock poisoned").record(keys);
         if need_flush {
             self.flush_locked(&mut wal)?;
         }
