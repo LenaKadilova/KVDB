@@ -39,14 +39,30 @@ fn main() -> ExitCode {
         println!("подключено к {addr}, HELP — список команд");
     }
     let mut in_tx = false;
-    let mut lines = io::stdin().lock().lines();
+    let mut stdin = io::stdin().lock();
+    let mut buf = Vec::new();
     loop {
         if interactive {
             print!("{}", if in_tx { "kvdb(tx)> " } else { "kvdb> " });
             let _ = io::stdout().flush();
         }
-        let Some(Ok(line)) = lines.next() else { break };
-        match run_line(&mut client, &line, &mut in_tx) {
+        buf.clear();
+        match stdin.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("(error) не удалось прочитать ввод: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+        // остатки стёртых русских букв и т.п.
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            println!(
+                "(error) в строке есть некорректные символы (не UTF-8), введите команду заново"
+            );
+            continue;
+        };
+        match run_line(&mut client, line, &mut in_tx) {
             Ok(_) => {}
             Err(Exit) => break,
         }
