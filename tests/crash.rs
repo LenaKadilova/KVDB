@@ -4,7 +4,7 @@
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,6 +67,19 @@ fn try_read(c: &mut Client, key: &str) -> kvdb::Result<i64> {
     }
 }
 
+// Ждём, пока нагрузка наберёт `target` операций: от скорости диска тест не зависит.
+fn wait_for(counter: impl Fn() -> usize, target: usize) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while counter() < target {
+        assert!(
+            Instant::now() < deadline,
+            "only {} of {target} operations in 60s",
+            counter()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn read_i64(c: &mut Client, key: &str) -> i64 {
     try_read(c, key).unwrap()
 }
@@ -99,7 +112,7 @@ fn acknowledged_writes_survive_sigkill() {
         })
         .collect();
 
-    thread::sleep(Duration::from_millis(700));
+    wait_for(|| acked.lock().unwrap().len(), 500);
     kill(server);
     stop.store(true, Ordering::Relaxed);
     for w in writers {
@@ -107,11 +120,6 @@ fn acknowledged_writes_survive_sigkill() {
     }
 
     let acked = acked.lock().unwrap().clone();
-    assert!(
-        acked.len() > 100,
-        "too few writes before crash: {}",
-        acked.len()
-    );
 
     let server = spawn_server(addr, &data);
     let mut c = Client::connect(addr).unwrap();
@@ -143,9 +151,11 @@ fn transfers_stay_atomic_across_sigkill() {
     c.commit().unwrap();
 
     let stop = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicUsize::new(0));
     let workers: Vec<_> = (0..4)
         .map(|t| {
             let stop = Arc::clone(&stop);
+            let done = Arc::clone(&done);
             thread::spawn(move || {
                 let mut c = Client::connect(addr).unwrap();
                 let mut n = t as u32;
@@ -159,12 +169,13 @@ fn transfers_stay_atomic_across_sigkill() {
                     if transfer(&mut c, &from, &to, 1 + (n % 50) as i64).is_err() {
                         break;
                     }
+                    done.fetch_add(1, Ordering::Relaxed);
                 }
             })
         })
         .collect();
 
-    thread::sleep(Duration::from_millis(700));
+    wait_for(|| done.load(Ordering::Relaxed), 200);
     kill(server);
     stop.store(true, Ordering::Relaxed);
     for w in workers {
