@@ -2,6 +2,8 @@
 
 Отказоустойчивая NoSQL СУБД типа «ключ-значение» на Rust с поддержкой ACID-транзакций.
 
+**Видеодемонстрация:** [смотреть на Google Drive](https://drive.google.com/file/d/1mzuvZaM3jLWeKdBLY9nS9zv7NY9OPs4M/view?usp=sharing)
+
 ## Возможности
 
 - [x] Хранилище в памяти (memtable) с надгробиями для удалений
