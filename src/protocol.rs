@@ -1,4 +1,4 @@
-// Описание формата: docs/PROTOCOL.md
+// формат: docs/PROTOCOL.md
 
 use std::io::{ErrorKind, Read, Write};
 
@@ -174,7 +174,6 @@ impl ErrorCode {
     }
 }
 
-// Кадр: [len: u32][payload]
 pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> Result<()> {
     if payload.len() > MAX_FRAME_LEN {
         return Err(Error::Protocol(format!(
@@ -188,7 +187,6 @@ pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
-// None — собеседник закрыл соединение между кадрами.
 pub fn read_frame(r: &mut impl Read) -> Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
     let mut got = 0;

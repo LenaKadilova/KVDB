@@ -55,7 +55,6 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        // остатки стёртых русских букв и т.п.
         let Ok(line) = std::str::from_utf8(&buf) else {
             println!(
                 "(error) в строке есть некорректные символы (не UTF-8), введите команду заново"
@@ -72,7 +71,6 @@ fn main() -> ExitCode {
 
 struct Exit;
 
-// Ok(true) — команда выполнена успешно
 fn run_line(client: &mut Client, line: &str, in_tx: &mut bool) -> Result<bool, Exit> {
     let cmd = match cli::parse(line) {
         Ok(Some(c)) => c,

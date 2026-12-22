@@ -1,5 +1,4 @@
-// Список живых SSTable. Формат: [crc32: u32][count: u32][id: u64] * count
-// Файл заменяется атомарно через rename, поэтому всегда либо старая, либо новая версия.
+// заменяется атомарно через rename
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};

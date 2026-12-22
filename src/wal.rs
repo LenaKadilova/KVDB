@@ -1,7 +1,4 @@
-// Формат записи:  [crc32: u32][len: u32][payload: len байт]
-// payload:        [count: u32] + count * op
-// op:             [kind: u8][key_len: u16][key][value_len: u32][value]   (value только для Put)
-// Все числа little-endian. Одна запись = один атомарный пакет операций.
+// формат записи: docs/ARCHITECTURE.md
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -29,12 +26,10 @@ pub struct Wal {
 
 pub struct Recovered {
     pub batches: Vec<Vec<Op>>,
-    // сколько байт битого хвоста было отрезано
     pub truncated_bytes: u64,
 }
 
 impl Wal {
-    // Открывает журнал, читает все целые записи и отрезает повреждённый хвост.
     pub fn open(path: impl AsRef<Path>, sync: bool) -> Result<(Self, Recovered)> {
         let path = path.as_ref().to_path_buf();
         let mut file = OpenOptions::new()
@@ -87,7 +82,6 @@ impl Wal {
         Ok(())
     }
 
-    // Вызывается после того, как содержимое memtable надёжно лежит в SSTable.
     pub fn reset(&mut self) -> Result<()> {
         self.writer.flush()?;
         let file = self.writer.get_mut();
@@ -126,7 +120,6 @@ fn encode_payload(ops: &[Op]) -> Vec<u8> {
     buf
 }
 
-// Возвращает целые пакеты и длину корректного префикса файла.
 fn read_records(data: &[u8]) -> (Vec<Vec<Op>>, usize) {
     let mut batches = Vec::new();
     let mut pos = 0;

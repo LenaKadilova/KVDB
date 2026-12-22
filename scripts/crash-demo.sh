@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Демонстрация: данные переживают kill -9 сервера.
 set -euo pipefail
 
 ADDR=127.0.0.1:7878

@@ -1,6 +1,3 @@
-// k-путевое слияние отсортированных источников. sources упорядочены от старых к новым,
-// при совпадении ключей побеждает самый новый источник.
-
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -28,7 +25,7 @@ impl PartialOrd for HeapItem {
     }
 }
 
-// BinaryHeap — max-куча: «больше» тот, у кого ключ меньше, а при равных ключах — источник новее
+// max-куча: сверху меньший ключ, при равных — более новый источник
 impl Ord for HeapItem {
     fn cmp(&self, other: &Self) -> Ordering {
         other
@@ -56,7 +53,6 @@ pub fn merge(sources: Vec<Vec<Item>>, drop_tombstones: bool) -> Vec<Item> {
                 src: top.src,
             });
         }
-        // более старые версии того же ключа пропускаем
         while heap.peek().is_some_and(|h| h.key == top.key) {
             let old = heap.pop().unwrap();
             if let Some((key, entry)) = iters[old.src].next() {

@@ -10,7 +10,6 @@ pub enum Error {
     InvalidArgument(String),
     Protocol(String),
     Conflict(String),
-    // ошибка, которую вернул сервер
     Server { code: ErrorCode, message: String },
 }
 

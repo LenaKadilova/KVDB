@@ -1,11 +1,3 @@
-// Оптимистичные транзакции (OCC) с проверкой при фиксации.
-//
-// Каждая фиксация (в т.ч. обычный SET/DEL вне транзакции) получает номер seq.
-// Транзакция запоминает seq на момент BEGIN и множество прочитанных ключей.
-// При COMMIT проверяется, не менял ли кто-то эти ключи после BEGIN;
-// если менял — транзакция откатывается с ошибкой Conflict. Это даёт
-// сериализуемость: результат такой же, как если бы транзакции шли по очереди.
-
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -16,9 +8,7 @@ use crate::wal::Op;
 #[derive(Default)]
 pub(crate) struct TxnManager {
     seq: u64,
-    // start_seq -> сколько активных транзакций начались с этим seq
     active: BTreeMap<u64, usize>,
-    // ключи, изменённые каждой фиксацией; хранятся, пока нужны активным транзакциям
     recent: VecDeque<(u64, Vec<Vec<u8>>)>,
 }
 
@@ -47,7 +37,6 @@ impl TxnManager {
             .cloned()
     }
 
-    // Вызывается после того, как запись уже видна в memtable.
     pub(crate) fn record(&mut self, keys: Vec<Vec<u8>>) {
         self.seq += 1;
         if !self.active.is_empty() {
@@ -146,7 +135,6 @@ impl Transaction {
     }
 }
 
-// Брошенная транзакция (например, клиент отключился) откатывается.
 impl Drop for Transaction {
     fn drop(&mut self) {
         self.finish();

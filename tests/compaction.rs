@@ -92,7 +92,7 @@ fn unlisted_sstable_is_removed_on_open() {
         db.set(b"k", b"v").unwrap();
         db.flush().unwrap();
     }
-    // как будто компакция успела записать файл, но не обновила MANIFEST
+    // компакция записала файл, но не обновила MANIFEST
     let live = sst_files(&dir);
     std::fs::copy(dir.join(&live[0]), dir.join("000099.sst")).unwrap();
 

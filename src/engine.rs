@@ -22,10 +22,8 @@ pub const MAX_VALUE_LEN: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Options {
     pub memtable_limit: usize,
-    // fsync после каждой записи
     pub sync_writes: bool,
     pub block_size: usize,
-    // сколько SSTable накапливается до компакции
     pub compaction_trigger: usize,
 }
 
@@ -128,8 +126,7 @@ impl Db {
         self.compact_locked()
     }
 
-    // Порядок: SSTable на диске -> MANIFEST -> список в памяти -> очистка memtable -> очистка WAL.
-    // Сбой на любом шаге не теряет данных: в худшем случае WAL проиграется повторно.
+    // порядок важен: SSTable -> MANIFEST -> memtable -> WAL
     fn flush_locked(&self, wal: &mut Wal) -> Result<()> {
         let table = {
             let mem = self.memtable.read().expect("memtable lock poisoned");
@@ -156,8 +153,7 @@ impl Db {
         Ok(())
     }
 
-    // Сливает все SSTable в одну. Т.к. сливаются все уровни, надгробия больше
-    // ничего не перекрывают и их можно выбросить.
+    // сливаются все уровни, поэтому надгробия можно выбросить
     fn compact_locked(&self) -> Result<()> {
         let old = self
             .sstables
@@ -182,7 +178,6 @@ impl Db {
         manifest::store(&self.dir, &ids)?;
 
         *self.sstables.write().expect("sstables lock poisoned") = new_tables;
-        // читатели, успевшие взять старые таблицы, дочитают их: файл живёт, пока открыт
         for t in &old {
             std::fs::remove_file(t.sst.path())?;
         }
@@ -229,7 +224,6 @@ impl Db {
         self.write_batch(vec![Op::Delete { key: key.to_vec() }])
     }
 
-    // Атомарно применяет пакет: либо весь пакет попадает в журнал, либо ничего.
     pub fn write_batch(&self, ops: Vec<Op>) -> Result<()> {
         self.commit_batch(ops, |_| Ok(()))
     }
@@ -242,9 +236,6 @@ impl Db {
         self.txns.lock().expect("txn lock poisoned").active_count()
     }
 
-    // Атомарно применяет пакет: либо весь пакет попадает в журнал, либо ничего.
-    // validate вызывается под теми же блокировками, что и запись, поэтому
-    // между проверкой и записью никто не успеет ничего изменить.
     pub(crate) fn commit_batch(
         &self,
         ops: Vec<Op>,
@@ -259,7 +250,7 @@ impl Db {
                 Op::Delete { key } => validate_key(key)?,
             }
         }
-        // wal держим до вставки в memtable, чтобы порядок в журнале и в памяти совпадал
+        // wal держим до записи в memtable, чтобы порядок совпадал
         let mut wal = self.wal.lock().expect("wal lock poisoned");
         validate(&self.txns.lock().expect("txn lock poisoned"))?;
         if ops.is_empty() {
@@ -277,8 +268,7 @@ impl Db {
             apply(&mut mem, ops);
             mem.approx_size() >= self.options.memtable_limit
         };
-        // строго после записи в memtable, иначе новая транзакция могла бы
-        // получить новый seq, но прочитать старое значение
+        // после memtable: иначе новая транзакция получит новый seq и старое значение
         self.txns.lock().expect("txn lock poisoned").record(keys);
         if need_flush {
             self.flush_locked(&mut wal)?;
@@ -287,8 +277,6 @@ impl Db {
     }
 }
 
-// Открывает таблицы из MANIFEST и удаляет файлы, которых в нём нет
-// (недописанные или оставшиеся после прерванной компакции).
 fn load_sstables(dir: &Path) -> Result<(Vec<Table>, u64)> {
     let live = manifest::load(dir)?;
     let mut max_id = live.iter().copied().max().unwrap_or(0);

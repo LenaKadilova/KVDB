@@ -1,6 +1,3 @@
-// Настоящий процесс сервера убивается через SIGKILL посреди нагрузки,
-// затем запускается заново на тех же данных.
-
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -28,7 +25,6 @@ fn free_addr() -> SocketAddr {
         .unwrap()
 }
 
-// Убивает процесс сервера при выходе из области видимости, даже если тест упал.
 struct ServerProcess(Child);
 
 impl Drop for ServerProcess {
@@ -55,7 +51,7 @@ fn spawn_server(addr: SocketAddr, data: &Path) -> ServerProcess {
     server
 }
 
-// Child::kill в Unix посылает SIGKILL: процесс не успевает ничего дописать.
+// Child::kill в Unix посылает SIGKILL
 fn kill(server: ServerProcess) {
     drop(server);
 }
@@ -67,7 +63,6 @@ fn try_read(c: &mut Client, key: &str) -> kvdb::Result<i64> {
     }
 }
 
-// Ждём, пока нагрузка наберёт `target` операций: от скорости диска тест не зависит.
 fn wait_for(counter: impl Fn() -> usize, target: usize) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while counter() < target {
@@ -101,7 +96,6 @@ fn acknowledged_writes_survive_sigkill() {
                 let mut i = 0u32;
                 while !stop.load(Ordering::Relaxed) {
                     let key = format!("w{t}:{i:06}");
-                    // после SIGKILL запросы начнут падать — это ожидаемо
                     if c.set(key.as_bytes(), key.as_bytes()).is_err() {
                         break;
                     }
@@ -191,7 +185,6 @@ fn transfers_stay_atomic_across_sigkill() {
     kill(server);
 }
 
-// Ok(()) — перевод выполнен или откатился из-за конфликта; Err — связь потеряна.
 fn transfer(c: &mut Client, from: &str, to: &str, amount: i64) -> kvdb::Result<()> {
     c.begin()?;
     let a = try_read(c, from)?;

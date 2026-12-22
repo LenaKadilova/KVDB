@@ -1,9 +1,4 @@
-// Формат файла:
-//   [блок 0][блок 1]...[блок N-1][индекс][футер]
-// блок:    последовательность записей [kind: u8][key_len: u16][key][value_len: u32][value]
-//          (value только для kind = PUT), ключи строго возрастают
-// индекс:  [count: u32] + count * [key_len: u16][первый ключ блока][offset: u64][len: u32][crc: u32]
-// футер:   [index_offset: u64][index_len: u32][index_crc: u32][entries: u64][magic: u64]
+// формат файла: docs/ARCHITECTURE.md
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -113,7 +108,6 @@ impl SsTableWriter {
         Ok(())
     }
 
-    // Дописывает индекс и футер, делает fsync.
     pub fn finish(mut self) -> Result<u64> {
         self.finish_block()?;
 
@@ -209,7 +203,6 @@ impl SsTable {
     }
 
     pub fn get(&self, key: &[u8]) -> Result<Get> {
-        // последний блок, у которого первый ключ <= key
         let i = self
             .index
             .partition_point(|e| e.first_key.as_slice() <= key);
@@ -232,7 +225,6 @@ impl SsTable {
         Ok(Get::NotFound)
     }
 
-    // Все записи по порядку ключей.
     pub fn scan(&self) -> Result<Vec<(Vec<u8>, Entry)>> {
         let mut out = Vec::with_capacity(self.entries as usize);
         for i in 0..self.index.len() {

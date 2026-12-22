@@ -43,7 +43,7 @@ fn batch_is_atomic_after_torn_write() {
         ])
         .unwrap();
     }
-    // имитируем сбой посреди записи последнего пакета
+    // сбой посреди записи пакета
     let wal = dir.join("wal.log");
     let len = std::fs::metadata(&wal).unwrap().len();
     OpenOptions::new()

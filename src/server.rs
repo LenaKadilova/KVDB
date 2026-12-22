@@ -28,7 +28,6 @@ impl Server {
         Ok(self.listener.local_addr()?)
     }
 
-    // Поток на каждое соединение.
     pub fn run(self) -> Result<()> {
         for stream in self.listener.incoming() {
             let stream = match stream {
